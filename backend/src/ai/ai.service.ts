@@ -45,6 +45,10 @@ export interface RouterResult {
   rawJson?: string;
 }
 
+// Tempo máximo de uma chamada ao Gemini. Principal + fallback no pior caso ≈ 50s, ainda
+// dentro do que o lead espera; o normal é 1–3s.
+const GEMINI_TIMEOUT_MS = 25_000;
+
 async function callWithRetry<T>(
   fn: () => Promise<T>,
   logger: Logger,
@@ -715,10 +719,13 @@ export class AiService {
       parts: [{ text: m.content }],
     }));
 
-    const model = this.genai.getGenerativeModel({
-      model: modelName,
-      systemInstruction: systemPrompt,
-    });
+    // Timeout obrigatório: sem ele, uma chamada que o Gemini não responde fica pendurada pra
+    // sempre — sem erro, sem fallback, e o lead fica sem resposta (caso 27 99570-8208,
+    // 2026-11-30, durante a reativação do crédito). Estourou → cai pro modelo de fallback.
+    const model = this.genai.getGenerativeModel(
+      { model: modelName, systemInstruction: systemPrompt },
+      { timeout: GEMINI_TIMEOUT_MS },
+    );
 
     const chat = model.startChat({ history: geminiHistory });
     const result = await callWithRetry(

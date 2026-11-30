@@ -16,6 +16,12 @@ export class Conversation {
   @Column({ name: 'ai_enabled', default: true })
   aiEnabled: boolean;
 
+  // Última vez que alguém abriu a conversa (Inbox / card do Kanban) — base do "não lida".
+  // O default NOW() só serve pra coluna nascer preenchida nas conversas que já existem
+  // (senão a Inbox estrearia com tudo "não lido"); conversa nova é criada com null.
+  @Column({ name: 'last_read_at', type: 'timestamp', nullable: true, default: () => 'now()' })
+  lastReadAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

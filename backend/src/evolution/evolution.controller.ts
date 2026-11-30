@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Query, Res, Logger, OnModuleInit, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Body, Query, Res, Logger, OnModuleInit, UseGuards, BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
@@ -976,11 +976,51 @@ export class EvolutionController implements OnModuleInit {
     const { lead, conversation } = await this.leadsService.findOrCreate(body.phone);
     this.logger.log(`📤 [MANUAL] Enviando para ${body.phone}: ${body.text.substring(0, 50)}...`);
     await this.evolutionService.sendTextMessage(body.phone, body.text);
-    await this.leadsService.saveMessage(conversation.id, 'outbound', 'operator', body.text);
+    const message = await this.leadsService.saveMessage(conversation.id, 'outbound', 'operator', body.text);
     await this.leadsService.update(lead.id, { lastMessageAt: new Date() });
     const updatedLead = await this.leadsService.findOne(lead.id);
     this.leadsGateway.emitLeadUpdated(updatedLead);
-    return { ok: true };
+    return { ok: true, message };
+  }
+
+  // Operador manda uma mídia do catálogo (tela Mídias) pela Inbox.
+  @UseGuards(JwtAuthGuard)
+  @Post('manual-media')
+  async sendManualMedia(@Body() body: { phone: string; mediaId: string; caption?: string }) {
+    const media = await this.mediaService.findById(body.mediaId);
+    if (!media) throw new NotFoundException('Mídia não encontrada');
+    const { lead, conversation } = await this.leadsService.findOrCreate(body.phone);
+    const isPdf = media.mimeType === 'application/pdf';
+    const type = isPdf ? 'document' : media.mimeType?.startsWith('video/') ? 'video' : 'image';
+    const docName = isPdf ? `${media.name}.pdf` : undefined;
+    this.logger.log(`📤 [MANUAL-MEDIA] Enviando ${type} "${media.name}" para ${body.phone}`);
+    const sent = await this.uazapiProvider.sendMediaByUrl(body.phone, media.url, type, body.caption ?? '', undefined, docName);
+    if (!sent) throw new BadRequestException('O WhatsApp não aceitou a mídia. Tente de novo.');
+    const logMsg = `${isPdf ? `[documento: ${docName}]` : `[mídia: ${media.name}]`}${body.caption ? ' ' + body.caption : ''}`;
+    const message = await this.leadsService.saveMessage(conversation.id, 'outbound', 'operator', logMsg, undefined, media.url, type);
+    await this.leadsService.update(lead.id, { lastMessageAt: new Date() });
+    const updatedLead = await this.leadsService.findOne(lead.id);
+    this.leadsGateway.emitLeadUpdated(updatedLead);
+    return { ok: true, message };
+  }
+
+  // Operador grava um áudio na Inbox — sobe pro Storage primeiro (fica tocável no CRM, mesma
+  // URL usada no envio) e manda como ptt (nota de voz nativa do WhatsApp).
+  @UseGuards(JwtAuthGuard)
+  @Post('manual-audio')
+  async sendManualAudio(@Body() body: { phone: string; base64: string; mimeType: string }) {
+    if (!body?.base64) throw new BadRequestException('Áudio não enviado');
+    const { lead, conversation } = await this.leadsService.findOrCreate(body.phone);
+    const buffer = Buffer.from(body.base64, 'base64');
+    const audioUrl = await this.mediaService.uploadOutboundFile(buffer, lead.id, body.mimeType || 'audio/ogg');
+    this.logger.log(`📤 [MANUAL-AUDIO] Enviando áudio gravado para ${body.phone}`);
+    const sent = await this.uazapiProvider.sendMediaByUrl(body.phone, audioUrl, 'ptt', '');
+    if (!sent) throw new BadRequestException('O WhatsApp não aceitou o áudio. Tente de novo.');
+    const message = await this.leadsService.saveMessage(conversation.id, 'outbound', 'operator', '[áudio]', undefined, audioUrl, 'audio');
+    await this.leadsService.update(lead.id, { lastMessageAt: new Date() });
+    const updatedLead = await this.leadsService.findOne(lead.id);
+    this.leadsGateway.emitLeadUpdated(updatedLead);
+    return { ok: true, message };
   }
 
   /**

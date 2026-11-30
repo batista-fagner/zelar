@@ -1,4 +1,4 @@
-import { Injectable, Logger, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -64,6 +64,30 @@ export class MediaService {
     record.size = file.size;
 
     return this.repo.save(record);
+  }
+
+  // Arquivo ENVIADO pelo operador na Inbox (foto, vídeo, PDF, áudio gravado) — sobe antes
+  // pra uazapi baixar pela URL e pra ficar visível/tocável no histórico do CRM.
+  async uploadOutboundFile(buffer: Buffer, leadId: string, mimeType: string, fileName?: string): Promise<string> {
+    const contentType = (mimeType || 'application/octet-stream').split(';')[0].trim();
+    const fromName = fileName?.includes('.') ? fileName.split('.').pop()!.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) : '';
+    // "audio/webm;codecs=opus" → "webm" (o split(';') acima já tirou os parâmetros)
+    const fromMime = contentType.split('/').pop()?.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'bin';
+    const ext = fromName || fromMime;
+    const storagePath = `outbound/${leadId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+
+    const { error } = await this.supabase.storage
+      .from(this.bucket)
+      .upload(storagePath, buffer, { contentType, upsert: false });
+    if (error) {
+      this.logger.error(`Erro ao subir arquivo da Inbox: ${error.message}`);
+      throw new BadRequestException(`Falha ao subir o arquivo: ${error.message}`);
+    }
+    return this.supabase.storage.from(this.bucket).getPublicUrl(storagePath).data.publicUrl;
+  }
+
+  async findById(id: string): Promise<MediaFile | null> {
+    return this.repo.findOne({ where: { id } });
   }
 
   async rename(id: string, newName: string): Promise<MediaFile> {

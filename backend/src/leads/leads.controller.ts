@@ -43,6 +43,29 @@ export class LeadsController {
     return this.leadsService.getDashboard(p as any);
   }
 
+  // Inbox estilo WhatsApp Web — rotas antes de ':id' pra não serem capturadas por ele.
+  @Get('inbox')
+  getInbox(
+    @Query('search') search?: string,
+    @Query('filter') filter?: string,
+    @Query('stage') stage?: string,
+    @Query('offset') offset?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.leadsService.getInbox({ search, filter, stage, offset: Number(offset), limit: Number(limit) });
+  }
+
+  @Get('inbox/unread-count')
+  async inboxUnreadCount() {
+    return { count: await this.leadsService.inboxUnreadCount() };
+  }
+
+  @Post(':id/read')
+  async markRead(@Param('id') id: string) {
+    await this.leadsService.markRead(id);
+    return { ok: true };
+  }
+
   @Get('deleted/:id')
   findOneDeleted(@Param('id') id: string) {
     return this.leadsService.findOneDeleted(id);

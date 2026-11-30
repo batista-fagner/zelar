@@ -27,6 +27,10 @@ export class Message {
   @Column({ name: 'message_type', default: 'text' })
   messageType: string;
 
+  // Arquivo enviado pela Inbox (foto, vídeo, PDF, áudio gravado) — fica tocável/visível no histórico.
+  @Column({ name: 'media_url', type: 'text', nullable: true })
+  mediaUrl: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

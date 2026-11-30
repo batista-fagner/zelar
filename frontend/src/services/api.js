@@ -12,6 +12,50 @@ export const getLeads = () =>
 export const getConversation = (id) =>
   fetch(`${BASE}/leads/${id}/conversation`).then(json)
 
+// ── Inbox ──
+// Contatos que já conversaram, mais recente primeiro (paginado).
+export const getInbox = ({ search = '', filter = 'all', stage = '', offset = 0, limit = 40 } = {}) => {
+  const q = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+  if (search) q.set('search', search)
+  if (filter && filter !== 'all') q.set('filter', filter)
+  if (stage) q.set('stage', stage)
+  return fetch(`${BASE}/leads/inbox?${q}`).then(json)
+}
+
+export const getInboxUnreadCount = () =>
+  fetch(`${BASE}/leads/inbox/unread-count`).then(json)
+
+export const markConversationRead = (id) =>
+  fetch(`${BASE}/leads/${id}/read`, { method: 'POST' }).then(json)
+
+export const getLead = (id) =>
+  fetch(`${BASE}/leads/${id}`).then(json)
+
+export const getMediaList = () =>
+  fetch(`${BASE}/media`).then(json)
+
+export const sendManualMedia = (phone, mediaId, caption) =>
+  fetch(`${BASE}/webhooks/manual-media`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, mediaId, caption }),
+  }).then(json)
+
+export const sendManualAudio = (phone, base64, mimeType) =>
+  fetch(`${BASE}/webhooks/manual-audio`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, base64, mimeType }),
+  }).then(json)
+
+// Arquivo do computador (foto, vídeo, PDF…) enviado pela Inbox.
+export const sendInboxFile = (leadId, base64, mimeType, fileName, caption) =>
+  fetch(`${BASE}/inbox/send-file`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ leadId, base64, mimeType, fileName, caption }),
+  }).then(json)
+
 export const getHistory = (id) =>
   fetch(`${BASE}/leads/${id}/history`).then(json)
 

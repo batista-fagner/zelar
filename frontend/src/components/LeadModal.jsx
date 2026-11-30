@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 import { X, Bot, User, Phone, AlertCircle, Calendar, DollarSign, Clock, ChevronRight, Send, ExternalLink, Tag, FileText, Check } from 'lucide-react'
-import { getConversation, getHistory, toggleAi, sendManualMessage, removeLabel, updateObservations } from '../services/api'
+import { getConversation, getHistory, toggleAi, sendManualMessage, removeLabel, updateObservations, markConversationRead } from '../services/api'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3001'
 
@@ -77,6 +77,8 @@ export default function LeadModal({ lead, onClose }) {
       setAiEnabled(conv?.aiEnabled ?? true)
     })
     getHistory(lead.id).then(h => setHistory(mapHistory(h)))
+    // Abriu o card = leu a conversa (tira o "não lida" da Inbox).
+    markConversationRead(lead.id).catch(() => {})
   }, [lead])
 
   // Re-busca mensagens em tempo real quando a IA ou o sistema atualiza o lead

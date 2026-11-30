@@ -248,18 +248,29 @@ export class UazapiProvider implements IWhatsAppProvider {
     return response.data;
   }
 
-  async sendMediaByUrl(phone: string, url: string, type: 'image' | 'video', caption?: string, token?: string): Promise<void> {
+  // Retorna false numa falha (em vez de lançar) — a IA segue o fluxo mesmo se a mídia falhar;
+  // a Inbox usa o retorno pra mostrar "não enviada" pro operador.
+  async sendMediaByUrl(
+    phone: string,
+    url: string,
+    type: 'image' | 'video' | 'ptt' | 'document',
+    caption?: string,
+    token?: string,
+    docName?: string,
+  ): Promise<boolean> {
     const useToken = await this.resolveToken(token);
     try {
       await firstValueFrom(
         this.http.post(
           `${this.baseUrl}/send/media`,
-          { number: phone, file: url, type, text: caption ?? '', delay: 1000 },
+          { number: phone, file: url, type, text: caption ?? '', delay: 1000, ...(docName ? { docName } : {}) },
           { headers: { token: useToken } },
         ),
       );
+      return true;
     } catch (err) {
       this.logger.error(`Erro ao enviar mídia para ${phone}: ${err.message}`);
+      return false;
     }
   }
 

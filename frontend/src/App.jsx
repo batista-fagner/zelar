@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { getToken, clearToken, setUnauthorizedHandler } from './services/authHttp'
 import LoginPage from './pages/LoginPage'
 import KanbanPage from './pages/KanbanPage'
+import InboxPage from './pages/InboxPage'
 import BulkMessagePage from './pages/BulkMessagePage'
 import SettingsPage from './pages/SettingsPage'
 import MediaPage from './pages/MediaPage'
@@ -37,6 +38,7 @@ export default function App() {
           element={loggedIn ? <Layout onLogout={handleLogout} /> : <LoginPage onLogin={() => setLoggedIn(true)} />}
         >
           <Route path="/" element={<KanbanPage />} />
+          <Route path="/inbox" element={<InboxPage />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/deleted-leads" element={<DeletedLeadsPage />} />

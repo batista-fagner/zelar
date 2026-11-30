@@ -8,6 +8,16 @@ import { LeadStageHistory } from '../common/entities/lead-stage-history.entity';
 import { DeletedLead } from '../common/entities/deleted-lead.entity';
 import { Appointment } from '../common/entities/appointment.entity';
 import { WhatsappConfig } from '../common/entities/whatsapp-config.entity';
+import { LeadsGateway } from './leads.gateway';
+
+// Não lida = a última mensagem é do cliente e chegou depois da última vez que alguém abriu a
+// conversa. Resposta da IA ou do operador também tira do "não lida" (já foi atendida).
+// Compara só horários gravados pelo banco (messages.created_at x last_read_at = NOW()) —
+// leads.last_message_at vem do relógio do Node e pode estar em outro fuso no dev local.
+const UNREAD_SQL = `(l.last_message_direction = 'inbound' AND EXISTS (
+  SELECT 1 FROM messages mu
+   WHERE mu.conversation_id = c.id AND mu.direction = 'inbound'
+     AND mu.created_at > COALESCE(c.last_read_at, 'epoch'::timestamp)))`;
 
 const COURSE_SURVEY_FORM_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSdEQ2NYwHmRBzUQ3Zbp9GZvI7wuzHZ4OR-FSPnNmjUww2VfXw/viewform?usp=header';
 
@@ -40,6 +50,7 @@ export class LeadsService implements OnApplicationBootstrap {
     private appointmentsRepo: Repository<Appointment>,
     @InjectRepository(WhatsappConfig)
     private whatsappConfigRepo: Repository<WhatsappConfig>,
+    private readonly leadsGateway: LeadsGateway,
   ) {}
 
   async onApplicationBootstrap() {
@@ -83,7 +94,8 @@ export class LeadsService implements OnApplicationBootstrap {
     if (!conversation) {
       try {
         conversation = await this.conversationsRepo.save(
-          this.conversationsRepo.create({ leadId: lead!.id, aiEnabled: true }),
+          // lastReadAt null = conversa nova nasce "não lida" (o default da coluna é só pro backfill).
+          this.conversationsRepo.create({ leadId: lead!.id, aiEnabled: true, lastReadAt: null }),
         );
       } catch {
         conversation = await this.conversationsRepo.findOne({ where: { leadId: lead!.id } });
@@ -99,6 +111,8 @@ export class LeadsService implements OnApplicationBootstrap {
     sender: string,
     content: string,
     evolutionId?: string,
+    mediaUrl?: string,
+    messageType?: string,
   ): Promise<Message> {
     const msg = this.messagesRepo.create({
       conversationId,
@@ -106,6 +120,8 @@ export class LeadsService implements OnApplicationBootstrap {
       sender,
       content,
       evolutionId,
+      ...(mediaUrl ? { mediaUrl } : {}),
+      ...(messageType ? { messageType } : {}),
     });
     const saved = await this.messagesRepo.save(msg);
 
@@ -120,7 +136,87 @@ export class LeadsService implements OnApplicationBootstrap {
       .where('id = (SELECT lead_id FROM conversations WHERE id = :cId)', { cId: conversationId })
       .execute();
 
+    // Tempo real da Inbox (mensagem na conversa aberta, contato sobe na lista, contador e som).
+    // aiEnabled vai junto pro aviso sonoro "só conversas com a IA desligada".
+    try {
+      const conv = await this.conversationsRepo.findOne({ where: { id: conversationId }, select: ['id', 'leadId', 'aiEnabled'] });
+      if (conv) this.leadsGateway.emitMessageNew(conv.leadId, saved, conv.aiEnabled);
+    } catch {
+      // tempo real é só conveniência da Inbox — nunca derruba o salvamento
+    }
+
     return saved;
+  }
+
+  // Inbox: contatos que já conversaram, mais recente primeiro, com a última mensagem
+  // (prévia na lista) e quantas mensagens do cliente estão sem leitura. Paginado.
+  async getInbox(opts: { search?: string; filter?: string; stage?: string; offset?: number; limit?: number }) {
+    const limit = Math.min(Math.max(Number(opts.limit) || 40, 1), 100);
+    const offset = Math.max(Number(opts.offset) || 0, 0);
+    const params: any[] = [];
+    const where: string[] = ['l.last_message_at IS NOT NULL'];
+    const search = opts.search?.trim();
+    if (search) {
+      params.push(`%${search}%`);
+      const nameIdx = params.length;
+      const digits = search.replace(/\D/g, '');
+      if (digits.length >= 3) {
+        params.push(`%${digits}%`);
+        where.push(`(l.name ILIKE $${nameIdx} OR l.phone LIKE $${params.length})`);
+      } else {
+        where.push(`l.name ILIKE $${nameIdx}`);
+      }
+    }
+    if (opts.filter === 'awaiting') where.push(`l.last_message_direction = 'inbound'`);
+    if (opts.filter === 'unread') where.push(UNREAD_SQL);
+    if (opts.filter === 'ai_off') where.push('c.ai_enabled = false');
+    if (opts.filter === 'ai_on') where.push('c.ai_enabled = true');
+    if (opts.stage) {
+      params.push(opts.stage);
+      where.push(`l.stage = $${params.length}`);
+    }
+    params.push(limit + 1, offset);
+    const rows = await this.leadsRepo.query(
+      `SELECT l.id, l.name, l.phone, l.stage, l.labels,
+              l.last_message_at AS "lastMessageAt", l.last_message_direction AS "lastMessageDirection",
+              c.ai_enabled AS "aiEnabled",
+              m.content AS "lastContent", m.message_type AS "lastType", m.sender AS "lastSender",
+              (${UNREAD_SQL}) AS "unread", COALESCE(u.n, 0) AS "unreadCount"
+         FROM leads l
+         LEFT JOIN conversations c ON c.lead_id = l.id
+         LEFT JOIN LATERAL (
+           SELECT content, message_type, sender FROM messages
+            WHERE conversation_id = c.id ORDER BY created_at DESC LIMIT 1
+         ) m ON true
+         LEFT JOIN LATERAL (
+           -- quantas mensagens do cliente chegaram depois da última leitura/resposta
+           SELECT count(*)::int AS n FROM messages mi
+            WHERE mi.conversation_id = c.id AND mi.direction = 'inbound'
+              AND mi.created_at > GREATEST(
+                COALESCE(c.last_read_at, 'epoch'::timestamp),
+                COALESCE((SELECT max(mo.created_at) FROM messages mo WHERE mo.conversation_id = c.id AND mo.direction = 'outbound'), 'epoch'::timestamp))
+         ) u ON ${UNREAD_SQL}
+        WHERE ${where.join(' AND ')}
+        ORDER BY l.last_message_at DESC
+        LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+    const hasMore = rows.length > limit;
+    return { data: rows.slice(0, limit).map((r: any) => ({ ...r, lastContent: r.lastContent?.slice(0, 200) ?? null })), hasMore };
+  }
+
+  // Quantas conversas estão não lidas (número ao lado de "Inbox" no menu e no título da aba).
+  async inboxUnreadCount(): Promise<number> {
+    const [row] = await this.leadsRepo.query(
+      `SELECT count(*)::int AS n FROM leads l JOIN conversations c ON c.lead_id = l.id WHERE ${UNREAD_SQL}`,
+    );
+    return row?.n ?? 0;
+  }
+
+  // Alguém abriu a conversa (Inbox ou card do Kanban): some o "não lida" pra todos os atendentes.
+  async markRead(leadId: string): Promise<void> {
+    await this.conversationsRepo.query(`UPDATE conversations SET last_read_at = NOW() WHERE lead_id = $1`, [leadId]);
+    this.leadsGateway.emitConversationRead(leadId);
   }
 
   // Ordem do funil — fonte única de verdade para proteção de regressão.

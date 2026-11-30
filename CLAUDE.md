@@ -307,6 +307,15 @@ zelar/
 - ✅ Filtro `OPERATOR_PHONES` — IA ignora operadora
 - ✅ Nome protegido contra sobrescrita
 
+### Inbox WhatsApp (portada do fisio-secretary em 2026-11-30)
+- ✅ Tela `/inbox` estilo WhatsApp Web: lista | conversa | dados do contato (`pages/InboxPage.jsx` + `components/inbox/`)
+- ✅ Envio pelo operador: texto (`/webhooks/manual`), mídia do catálogo (`/webhooks/manual-media`), áudio gravado como ptt (`/webhooks/manual-audio`), arquivo do computador (`POST /inbox/send-file`, máx. 7 MB) — arquivos sobem em `outbound/{leadId}/` no bucket
+- ✅ Não lidas: `conversations.last_read_at` (abrir na Inbox ou no card do Kanban → `POST /leads/:id/read`). Resposta da IA/operador também zera. Só compara horários do banco (`messages.created_at` × `NOW()`), nunca `leads.last_message_at` (relógio do Node)
+- ✅ Contador no menu "Inbox" e no título da aba `(3) Zelar…` — `GET /leads/inbox/unread-count`
+- ✅ Som de mensagem nova ("plim" Web Audio, `utils/notifySound.js`): todas / só IA desligada / desligado — preferência no localStorage, toca em qualquer tela
+- ✅ Tempo real: `saveMessage()` emite `message:new` (com `aiEnabled`); `markRead()` emite `conversation:read`. Socket compartilhado em `utils/realtime.js`
+- Colunas novas via `synchronize`: `messages.media_url`, `conversations.last_read_at` (default `now()` só pra backfill — conversa nova é criada com `null` = não lida)
+
 ### Frontend e Realtime
 - ✅ Kanban 6 colunas + WebSocket em tempo real
 - ✅ Settings com abas por fluxo (Roteador + Fluxo 1-4)

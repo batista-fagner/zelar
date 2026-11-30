@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { EvolutionController } from './evolution.controller';
 import { InstanceController } from './instance.controller';
 import { AdminController } from './admin.controller';
+import { InboxController } from './inbox.controller';
 import { EvolutionService } from './evolution.service';
 import { MessageQueueService } from './message-queue.service';
 import { WhatsappConfigService } from './whatsapp-config.service';
@@ -37,7 +38,7 @@ import { CareModule } from '../care/care.module';
     InfinitpayModule,
     CareModule,
   ],
-  controllers: [EvolutionController, InstanceController, AdminController],
+  controllers: [EvolutionController, InstanceController, AdminController, InboxController],
   providers: [
     UazapiProvider,
     MetaProvider,

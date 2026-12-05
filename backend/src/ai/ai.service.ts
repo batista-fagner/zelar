@@ -564,18 +564,24 @@ function parseAiJson(raw: string): AiResponse {
   return parsed;
 }
 
+// Máximo de entradas (lead + LIA) guardadas por fluxo. A maior conversa real tem ~60;
+// sem limite, um robô em loop (ex: atendimento automático da Vivo) fez o histórico
+// crescer até ~2 MB, lido e regravado a cada mensagem — estourou a cota de egress do Supabase.
+const MAX_FLOW_HISTORY = 100;
+
 // Contexto isolado por fluxo. Leads legados (array) começam limpos por fluxo.
 function getFlowHistory(lead: Lead, flowKey: FlowKey): any[] {
   const ctx = lead.aiContext;
   if (!ctx || Array.isArray(ctx)) return [];
-  return (ctx as Record<string, any[]>)[flowKey] ?? [];
+  const history = (ctx as Record<string, any[]>)[flowKey];
+  return Array.isArray(history) ? history.slice(-MAX_FLOW_HISTORY) : [];
 }
 
 function mergeFlowContext(lead: Lead, flowKey: FlowKey, incoming: string, rawJson: string): Record<string, any[]> {
   const ctx = lead.aiContext;
   const base: Record<string, any[]> = (ctx && !Array.isArray(ctx)) ? { ...(ctx as Record<string, any[]>) } : {};
-  const history = base[flowKey] ?? [];
-  base[flowKey] = [...history, { role: 'user', content: incoming }, { role: 'assistant', content: rawJson }];
+  const history = Array.isArray(base[flowKey]) ? base[flowKey] : [];
+  base[flowKey] = [...history, { role: 'user', content: incoming }, { role: 'assistant', content: rawJson }].slice(-MAX_FLOW_HISTORY);
   return base;
 }
 

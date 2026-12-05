@@ -19,6 +19,12 @@ import { CaregiversService } from '../care/caregivers.service';
 import { CareRequestsService } from '../care/care-requests.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
+// Anti-loop: a partir de LOOP_MAX_AI_REPLIES respostas da IA em LOOP_WINDOW_MINUTES, pausa a IA no lead.
+// Medido em dez/2026: pico de cliente real = 27 respostas em 30min (cada bloco [NEXT] conta);
+// robôs em loop = ~100. 50 dá folga pro humano e para o robô em ~15min.
+const LOOP_WINDOW_MINUTES = 30;
+const LOOP_MAX_AI_REPLIES = 50;
+
 @Controller('webhooks')
 export class EvolutionController implements OnModuleInit {
   private readonly logger = new Logger(EvolutionController.name);
@@ -333,6 +339,27 @@ export class EvolutionController implements OnModuleInit {
     if (lead.stage === 'aguardando_pagamento') {
       this.logger.log(`[GUARD] ${phone} em aguardando_pagamento — IA não responde (aguardando operador/webhook)`);
       await this.leadsService.toggleAi(lead.id, false);
+      const updatedLead = await this.leadsService.findOne(lead.id);
+      this.leadsGateway.emitLeadUpdated(updatedLead);
+      return;
+    }
+
+    // GUARD ANTI-LOOP: outro robô (ex: atendimento automático da Vivo) respondendo a LIA
+    // gera conversa infinita — em nov/2026 foram 7.776 mensagens, que estouraram a cota do
+    // Supabase e queimaram a cota do Gemini. Conversa real nunca chegou perto do limite
+    // (ver LOOP_MAX_AI_REPLIES), então pausa a IA nesse lead e avisa a operadora. Pra retomar: reativar a IA no card.
+    const recentAiReplies = await this.leadsService.countRecentAiReplies(conversation.id, LOOP_WINDOW_MINUTES);
+    if (recentAiReplies >= LOOP_MAX_AI_REPLIES) {
+      this.logger.warn(`[ANTI-LOOP] ${phone}: ${recentAiReplies} respostas da IA em ${LOOP_WINDOW_MINUTES}min — IA pausada (provável robô)`);
+      await this.leadsService.toggleAi(lead.id, false);
+      const labels = Array.isArray(lead.labels) ? lead.labels : [];
+      if (!labels.includes('loop_robo')) {
+        await this.leadsService.update(lead.id, { labels: [...labels, 'loop_robo'] } as any);
+      }
+      const notifyMsg = `⚠️ *IA pausada — possível robô em loop*\n\n📱 WhatsApp: ${phone}\n\nA LIA respondeu ${recentAiReplies} vezes em ${LOOP_WINDOW_MINUTES} minutos. Se for uma pessoa real, reative a IA no card.`;
+      this.evolutionService.sendTextMessage(this.operatorPhone(), notifyMsg).catch(err =>
+        this.logger.error(`[ANTI-LOOP] Falha ao notificar operador: ${err.message}`),
+      );
       const updatedLead = await this.leadsService.findOne(lead.id);
       this.leadsGateway.emitLeadUpdated(updatedLead);
       return;

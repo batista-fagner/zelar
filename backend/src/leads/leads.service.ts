@@ -148,6 +148,17 @@ export class LeadsService implements OnApplicationBootstrap {
     return saved;
   }
 
+  /** Quantas respostas da IA a conversa recebeu nos últimos N minutos (relógio do banco). */
+  async countRecentAiReplies(conversationId: string, minutes: number): Promise<number> {
+    const [row] = await this.messagesRepo.query(
+      `SELECT COUNT(*)::int AS n FROM messages
+        WHERE conversation_id = $1 AND sender = 'ai'
+          AND created_at > NOW() - make_interval(mins => $2)`,
+      [conversationId, minutes],
+    );
+    return row?.n ?? 0;
+  }
+
   // Inbox: contatos que já conversaram, mais recente primeiro, com a última mensagem
   // (prévia na lista) e quantas mensagens do cliente estão sem leitura. Paginado.
   async getInbox(opts: { search?: string; filter?: string; stage?: string; offset?: number; limit?: number }) {

@@ -469,19 +469,6 @@ export class EvolutionController implements OnModuleInit {
 
     this.logger.log(`LIA respondeu [flow=${flowKeyForContext}, stage=${aiResponse.stage}]: ${aiResponse.reply}`);
 
-    // REGRA DA ZELAR: não existe plano simples 24h — vale o plano médio 24h. Corrige o nome
-    // da mídia e a complexidade (usada depois pra calcular o valor), sem depender do prompt.
-    if (flowKeyForContext === 'fluxo_1') {
-      const sent24Simple = aiResponse.mediaName === 'simples-24';
-      const previous = (lead.aiContext as any)?.careSummaryPending ?? {};
-      const turno = String(aiResponse.fields?.turno ?? previous.turno ?? '');
-      const complexidade = String(aiResponse.fields?.complexidade ?? previous.complexidade ?? '');
-      if (sent24Simple) aiResponse.mediaName = 'medio-24';
-      if (sent24Simple || (turno.includes('24') && complexidade.toLowerCase() === 'simples')) {
-        aiResponse.fields = { ...(aiResponse.fields ?? {}), complexidade: 'medio' } as typeof aiResponse.fields;
-      }
-    }
-
     // FLUXO 1 — acumula os dados do atendimento (nome, tipo, região, data, turno,
     // complexidade) em lead.aiContext.careSummaryPending. O broadcast pros cuidadores só
     // dispara DEPOIS do pagamento confirmado (CareRequestsService.triggerBroadcastAfterPayment),

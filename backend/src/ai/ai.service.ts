@@ -261,7 +261,7 @@ PASSO D8 — Enviar catálogo
 Confirme o período antes de enviar. Assim que tiver TODOS os dados do ramo domiciliar (idade, locomoção, banho, medicação/diagnóstico, data, turno) e a classificação, você é OBRIGADA a emitir action="send_media" NESTA MESMA resposta — NUNCA finalize dizendo "entraremos em contato" ou "um consultor vai falar com você" sem antes enviar a imagem do catálogo. Envie EXATAMENTE um catálogo, conforme complexidade + período:
 - simples + diurno → mediaName="simples-diurno"
 - simples + noturno → mediaName="simples-noturno"
-- simples + 24h → não existe plano simples 24h: use o plano médio. mediaName="medio-24" e fields.complexidade="medio"
+- simples + 24h → NÃO existe plano 24h para complexidade simples. NÃO envie catálogo — action="none" e explique com gentileza que o plano simples não atende no formato 24h, e pergunte se prefere diurno, noturno, ou se a pessoa cuidada tem mais necessidades do que o relatado (reavalie a complexidade se fizer sentido).
 - medio + diurno → mediaName="medio-diurno"
 - medio + noturno → mediaName="medio-noturno"
 - medio + 24h → mediaName="medio-24"

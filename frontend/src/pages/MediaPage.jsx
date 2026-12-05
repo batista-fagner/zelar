@@ -3,6 +3,14 @@ import { Upload, Trash2, Image, Loader2, AlertCircle, X, Check, Play, Pencil } f
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000'
 
+function validateMediaName(name) {
+  if (!name) return null
+  if (/[A-Z]/.test(name)) return 'Use só minúsculas (ex: "curso-zelar", não "Curso-Zelar")'
+  if (/\s/.test(name)) return 'Sem espaços — use traço para separar palavras (ex: "curso-zelar")'
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return 'Só letras minúsculas, números e traço simples entre palavras — sem acento, underline ou traço duplo/nas pontas'
+  return null
+}
+
 function formatSize(bytes) {
   if (!bytes) return ''
   if (bytes < 1024) return `${bytes} B`
@@ -27,6 +35,9 @@ export default function MediaPage() {
   const [renamingLoading, setRenamingLoading] = useState(false)
   const fileInputRef = useRef(null)
   const renameInputRef = useRef(null)
+
+  const nameError = validateMediaName(name.trim())
+  const renameError = renamingId ? validateMediaName(renameValue.trim()) : null
 
   const fetchFiles = async () => {
     try {
@@ -189,14 +200,18 @@ export default function MediaPage() {
               placeholder='Ex: video-apresentacao, imagem-fisioterapia'
               value={name}
               onChange={e => setName(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+              className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${nameError ? 'border-red-300 focus:ring-red-400' : 'border-gray-200 focus:ring-teal-500'}`}
             />
-            <p className="text-xs text-gray-400 mt-1">Sem espaços ou caracteres especiais. Use traço para separar palavras.</p>
+            {nameError ? (
+              <p className="text-xs text-red-500 mt-1">{nameError}</p>
+            ) : (
+              <p className="text-xs text-gray-400 mt-1">Sem espaços ou caracteres especiais. Use traço para separar palavras.</p>
+            )}
           </div>
 
           <button
             onClick={handleUpload}
-            disabled={!selectedFile || !name.trim() || uploading}
+            disabled={!selectedFile || !name.trim() || !!nameError || uploading}
             className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-teal-700 rounded-lg hover:bg-teal-800 transition disabled:opacity-50"
           >
             {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
@@ -262,28 +277,31 @@ export default function MediaPage() {
                 {/* Info */}
                 <div className="flex-1 min-w-0">
                   {renamingId === file.id ? (
-                    <div className="flex items-center gap-1.5">
+                    <div>
+                      <div className="flex items-center gap-1.5">
                       <input
                         ref={renameInputRef}
                         type="text"
                         value={renameValue}
                         onChange={e => setRenameValue(e.target.value)}
                         onKeyDown={e => {
-                          if (e.key === 'Enter') handleRename(file.id)
+                          if (e.key === 'Enter' && !renameError) handleRename(file.id)
                           if (e.key === 'Escape') cancelRename()
                         }}
-                        className="flex-1 px-2 py-1 text-sm border border-teal-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        className={`flex-1 px-2 py-1 text-sm border rounded-lg focus:outline-none focus:ring-2 ${renameError ? 'border-red-300 focus:ring-red-400' : 'border-teal-400 focus:ring-teal-500'}`}
                       />
                       <button
                         onClick={() => handleRename(file.id)}
-                        disabled={renamingLoading}
-                        className="p-1.5 text-teal-600 hover:bg-teal-50 rounded-lg transition"
+                        disabled={renamingLoading || !!renameError}
+                        className="p-1.5 text-teal-600 hover:bg-teal-50 rounded-lg transition disabled:opacity-50"
                       >
                         {renamingLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                       </button>
                       <button onClick={cancelRename} className="p-1.5 text-gray-400 hover:bg-gray-50 rounded-lg transition">
                         <X className="w-3.5 h-3.5" />
                       </button>
+                      </div>
+                      {renameError && <p className="text-xs text-red-500 mt-1">{renameError}</p>}
                     </div>
                   ) : (
                     <div className="flex items-center gap-1.5 group/name">

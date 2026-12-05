@@ -261,7 +261,23 @@ export class EvolutionController implements OnModuleInit {
     return phones[0] ?? '5527997885752';
   }
 
+  // Último envio de cada tipo de alerta, pra não inundar o WhatsApp numa falha repetida.
+  private readonly lastTechAlert = new Map<string, number>();
+
+  // Alerta técnico pro responsável pelo sistema (env ALERT_PHONE), no máximo 1 por tipo a
+  // cada 30min. Não cobre queda total (Railway/WhatsApp fora do ar não conseguem avisar).
+  private alertTech(type: string, detail: string): void {
+    const to = (this.configService.get<string>('ALERT_PHONE') ?? '').replace(/\D/g, '');
+    if (!to) return;
+    if (Date.now() - (this.lastTechAlert.get(type) ?? 0) < 30 * 60 * 1000) return;
+    this.lastTechAlert.set(type, Date.now());
+    this.evolutionService.sendTextMessage(to, `🚨 *Zelar — ${type}*\n\n${detail}`).catch(err =>
+      this.logger.error(`[ALERTA] Falha ao avisar: ${err.message}`),
+    );
+  }
+
   private async sendFallback(phone: string) {
+    this.alertTech('Erro ao processar mensagem', `Contato: ${phone}. Verifique os logs no Railway.`);
     try {
       const fallbackText = 'Desculpa, tive uma instabilidade aqui. Pode repetir a última mensagem? 😊';
       await this.evolutionService.sendTextMessage(phone, fallbackText);
@@ -352,6 +368,7 @@ export class EvolutionController implements OnModuleInit {
     if (recentAiReplies >= LOOP_MAX_AI_REPLIES) {
       this.logger.warn(`[ANTI-LOOP] ${phone}: ${recentAiReplies} respostas da IA em ${LOOP_WINDOW_MINUTES}min — IA pausada (provável robô)`);
       await this.leadsService.toggleAi(lead.id, false);
+      this.alertTech('Possível robô em loop', `IA pausada. Contato: ${phone}`);
       const labels = Array.isArray(lead.labels) ? lead.labels : [];
       if (!labels.includes('loop_robo')) {
         await this.leadsService.update(lead.id, { labels: [...labels, 'loop_robo'] } as any);
@@ -620,6 +637,10 @@ export class EvolutionController implements OnModuleInit {
       }
     }
 
+    if (!aiResponse.success) {
+      this.alertTech('IA falhou', `Os dois modelos não responderam. Contato: ${phone}`);
+    }
+
     // Atualiza contexto e campos do lead
     const updatedContext = aiResponse.success
       ? this.aiService.buildUpdatedContext(lead, flowKeyForContext, combinedText, aiResponse.rawJson!)
@@ -711,6 +732,7 @@ export class EvolutionController implements OnModuleInit {
         await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', `[mídia: ${mediaName}] ${caption}`);
       } else {
         this.logger.error(`[MÍDIA] "${mediaName}" não enviada para ${phone} (${mediaFile ? 'falha no envio' : 'não cadastrada'})`);
+        this.alertTech('Imagem não enviada', `Mídia: ${mediaName} (${mediaFile ? 'falha no envio' : 'não cadastrada'}). Contato: ${phone}`);
         // PIX: a instrução e a chave seguem em texto (a lead consegue pagar sem a imagem).
         // Demais mídias: avisa a lead com honestidade em vez do "segue abaixo".
         const leadText = isPaymentMedia

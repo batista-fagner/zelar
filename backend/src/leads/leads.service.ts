@@ -1,6 +1,6 @@
 import { Injectable, OnApplicationBootstrap, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, IsNull, Repository } from 'typeorm';
+import { Between, IsNull, MoreThanOrEqual, Repository } from 'typeorm';
 import { Lead, LeadStage } from '../common/entities/lead.entity';
 import { Conversation } from '../common/entities/conversation.entity';
 import { Message } from '../common/entities/message.entity';
@@ -277,8 +277,19 @@ export class LeadsService implements OnApplicationBootstrap {
     return this.leadsRepo.findOneOrFail({ where: { id: leadId } });
   }
 
+  // Colunas de lead para listagens (Kanban, Dashboard) — tudo menos ai_context, o histórico
+  // da IA (até ~90% do tamanho da tabela), que a tela nunca usa. Economiza egress do Supabase.
+  private listSelect(): Record<string, true> {
+    return Object.fromEntries(
+      this.leadsRepo.metadata.columns
+        .map((c) => c.propertyName)
+        .filter((p) => p !== 'aiContext')
+        .map((p) => [p, true]),
+    );
+  }
+
   async findAll(): Promise<Lead[]> {
-    return this.leadsRepo.find({ order: { lastMessageAt: 'DESC' } });
+    return this.leadsRepo.find({ select: this.listSelect(), order: { lastMessageAt: 'DESC' } });
   }
 
   async findOne(id: string): Promise<Lead | null> {
@@ -525,10 +536,8 @@ export class LeadsService implements OnApplicationBootstrap {
 
     // 1. Carrega leads do período (filtrados por createdAt se aplicável)
     const leads = since
-      ? await this.leadsRepo.createQueryBuilder('lead')
-          .where('lead.createdAt >= :since', { since })
-          .getMany()
-      : await this.leadsRepo.find();
+      ? await this.leadsRepo.find({ select: this.listSelect(), where: { createdAt: MoreThanOrEqual(since) } })
+      : await this.leadsRepo.find({ select: this.listSelect() });
 
     // 2. Funil — contagem por stage
     const stages: LeadStage[] = ['novo_lead', 'em_atendimento', 'aguardando_pagamento', 'pagamento_confirmado', 'matriculado', 'perdido'];
@@ -602,6 +611,7 @@ export class LeadsService implements OnApplicationBootstrap {
 
     // 5. Leads esfriando — novo_lead sem mensagem há mais de 2 dias
     const activeLeads = await this.leadsRepo.find({
+      select: this.listSelect(),
       where: [{ stage: 'novo_lead' as LeadStage }, { stage: 'em_atendimento' as LeadStage }],
     });
 
@@ -654,6 +664,7 @@ export class LeadsService implements OnApplicationBootstrap {
     const activeStagesForNoReply: LeadStage[] = ['novo_lead', 'em_atendimento'];
 
     const activeForNoReply = await this.leadsRepo.find({
+      select: this.listSelect(),
       where: activeStagesForNoReply.map((s) => ({ stage: s })),
     });
 

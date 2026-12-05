@@ -685,41 +685,77 @@ export class EvolutionController implements OnModuleInit {
 
     // Envio de mídia (imagem/vídeo cadastrada no sistema)
     if (aiResponse.action === 'send_media' && aiResponse.mediaName) {
-      const mediaFile = await this.mediaService.findByName(aiResponse.mediaName);
+      const mediaName = aiResponse.mediaName;
+      const mediaFile = await this.mediaService.findByName(mediaName);
+      const mediaBlocks = (aiResponse.reply ?? '').split('[NEXT]').map((b: string) => b.trim()).filter(b => b && !b.includes('[imagem') && !b.includes('[image') && !b.includes('📎'));
+      const caption = mediaBlocks[0] ?? '';
+      const extraBlocks = mediaBlocks.slice(1);
+      const isPaymentMedia = mediaName.startsWith('pix-');
+
+      // Envia a mídia com 1 nova tentativa. sendMediaByUrl retorna false na falha (ex: Storage
+      // do Supabase bloqueado → uazapi 500) — antes isso era ignorado e a LIA dizia "segue
+      // abaixo" sem a imagem ter chegado.
+      let sent = false;
       if (mediaFile) {
         const type = mediaFile.mimeType?.startsWith('video/') ? 'video' : 'image';
-        const mediaBlocks = (aiResponse.reply ?? '').split('[NEXT]').map((b: string) => b.trim()).filter(b => b && !b.includes('[imagem') && !b.includes('[image') && !b.includes('📎'));
-        const caption = mediaBlocks[0] ?? '';
-        const extraBlocks = mediaBlocks.slice(1);
-        await this.uazapiProvider.sendMediaByUrl(phone, mediaFile.url, type, caption);
-        await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', `[mídia: ${mediaFile.name}] ${caption}`);
-        // Envia blocos extras após a imagem
+        sent = await this.uazapiProvider.sendMediaByUrl(phone, mediaFile.url, type, caption);
+        if (!sent) {
+          await new Promise(r => setTimeout(r, 3000));
+          sent = await this.uazapiProvider.sendMediaByUrl(phone, mediaFile.url, type, caption);
+        }
+      } else {
+        this.logger.warn(`[LIA] Mídia "${mediaName}" não encontrada no banco`);
+      }
+
+      if (sent) {
+        await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', `[mídia: ${mediaName}] ${caption}`);
+      } else {
+        this.logger.error(`[MÍDIA] "${mediaName}" não enviada para ${phone} (${mediaFile ? 'falha no envio' : 'não cadastrada'})`);
+        // PIX: a instrução e a chave seguem em texto (a lead consegue pagar sem a imagem).
+        // Demais mídias: avisa a lead com honestidade em vez do "segue abaixo".
+        const leadText = isPaymentMedia
+          ? caption
+          : 'Tive uma instabilidade para te enviar a imagem agora 😕 Nossa equipe vai te enviar em instantes.';
+        if (leadText) {
+          await this.evolutionService.sendTextMessage(phone, leadText);
+        }
+        await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', `[mídia NÃO enviada: ${mediaName}] ${leadText}`);
+
+        const clientName = (lead.name ?? 'Sem nome').trim() || 'Sem nome';
+        const motivo = mediaFile ? 'falha no envio' : 'mídia não cadastrada em Mídias';
+        const notifyMsg = `⚠️ *Imagem não enviada*\n\n🖼️ Mídia: ${mediaName} (${motivo})\n👤 Cliente: ${clientName}\n📱 WhatsApp: ${phone}\n\nEnvie a imagem manualmente para a cliente.`;
+        this.evolutionService.sendTextMessage(this.operatorPhone(), notifyMsg).catch(err =>
+          this.logger.error(`[MÍDIA] Falha ao notificar operador: ${err.message}`),
+        );
+      }
+
+      // Blocos extras após a imagem (ex: chave PIX). Se uma mídia informativa falhou,
+      // não manda — normalmente comentam a imagem ("O que achou?").
+      if (sent || isPaymentMedia) {
         for (const block of extraBlocks) {
           void this.evolutionService.sendTypingIndicator(phone, 1500);
           await new Promise(r => setTimeout(r, 1000));
           await this.evolutionService.sendTextMessage(phone, block);
           await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', block);
         }
-        if (aiResponse.stage) {
-          await this.safeUpdateStageForAi(lead.id, lead.stage, aiResponse.stage);
-        }
-        // Pausa a IA apenas para mídia de pagamento (PIX), aguardando confirmação do operador.
-        // Mídias informativas (ex: catálogo do curso) NÃO pausam a IA.
-        const isPaymentMedia = aiResponse.mediaName.startsWith('pix-');
-        if (isPaymentMedia) {
-          await this.leadsService.toggleAi(lead.id, false);
-
-          // Notifica o operador para acompanhar a confirmação manual do PIX
-          const clientName = (lead.name ?? 'Sem nome').trim() || 'Sem nome';
-          const notifyMsg = `💰 *PIX solicitado*\n\n👤 Cliente: ${clientName}\n📱 WhatsApp: ${phone}\n\nAguardando comprovante — confirme o pagamento manualmente no card quando receber.`;
-          this.evolutionService.sendTextMessage(this.operatorPhone(), notifyMsg).catch(err =>
-            this.logger.error(`[PIX] Falha ao notificar operador: ${err.message}`),
-          );
-        }
-        aiResponse.reply = ''; // Limpa para não enviar em duplicado
-      } else {
-        this.logger.warn(`[LIA] Mídia "${aiResponse.mediaName}" não encontrada no banco`);
       }
+
+      if (aiResponse.stage) {
+        await this.safeUpdateStageForAi(lead.id, lead.stage, aiResponse.stage);
+      }
+      // Pausa a IA apenas para mídia de pagamento (PIX), aguardando confirmação do operador.
+      // Mídias informativas (ex: catálogo do curso) NÃO pausam a IA.
+      if (isPaymentMedia) {
+        await this.leadsService.toggleAi(lead.id, false);
+
+        // Notifica o operador para acompanhar a confirmação manual do PIX
+        const clientName = (lead.name ?? 'Sem nome').trim() || 'Sem nome';
+        const notifyMsg = `💰 *PIX solicitado*\n\n👤 Cliente: ${clientName}\n📱 WhatsApp: ${phone}\n\nAguardando comprovante — confirme o pagamento manualmente no card quando receber.`;
+        this.evolutionService.sendTextMessage(this.operatorPhone(), notifyMsg).catch(err =>
+          this.logger.error(`[PIX] Falha ao notificar operador: ${err.message}`),
+        );
+      }
+      aiResponse.reply = ''; // Limpa para não enviar em duplicado
     }
 
     // Boleto com dados incompletos: a IA emitiu aguardar_boleto mas o guard acima

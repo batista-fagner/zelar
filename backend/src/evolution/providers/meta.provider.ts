@@ -83,7 +83,7 @@ export class MetaProvider implements IWhatsAppProvider {
     return;
   }
 
-  async transcribeAudio(mediaId: string): Promise<string> {
+  async downloadAudio(mediaId: string): Promise<{ buffer: Buffer; mimeType: string }> {
     // Passo 1: pegar URL do media
     const mediaResponse = await firstValueFrom(
       this.http.get(`${this.apiBase}/${mediaId}`, { headers: this.headers }),
@@ -97,20 +97,9 @@ export class MetaProvider implements IWhatsAppProvider {
         responseType: 'arraybuffer',
       }),
     );
-    const audioBuffer = Buffer.from(audioResponse.data as ArrayBuffer);
-
-    // Passo 3: transcrever via OpenAI Whisper
-    const form = new FormData();
-    form.append('file', audioBuffer, { filename: 'audio.ogg', contentType: 'audio/ogg' });
-    form.append('model', 'whisper-1');
-    form.append('language', 'pt');
-
-    const whisperResponse = await firstValueFrom(
-      this.http.post('https://api.openai.com/v1/audio/transcriptions', form, {
-        headers: { Authorization: `Bearer ${this.config.get('OPENAI_API_KEY')}`, ...form.getHeaders() },
-      }),
-    );
-
-    return (whisperResponse.data as any).text ?? '';
+    return {
+      buffer: Buffer.from(audioResponse.data as ArrayBuffer),
+      mimeType: (mediaResponse.data as any).mime_type || 'audio/ogg',
+    };
   }
 }

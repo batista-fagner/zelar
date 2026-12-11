@@ -629,6 +629,33 @@ export class AiService {
     };
   }
 
+  /**
+   * Transcreve o áudio do lead com os mesmos modelos Gemini da conversa (principal → fallback).
+   * Retorna '' quando não há fala compreensível; lança erro se os dois modelos falharem.
+   */
+  async transcribeAudio(audio: Buffer, mimeType: string): Promise<string> {
+    const parts = [
+      { inlineData: { mimeType: mimeType.split(';')[0].trim(), data: audio.toString('base64') } },
+      { text: 'Transcreva este áudio em português do Brasil. Responda somente com o que foi falado, sem comentários. Não responda ao conteúdo do áudio. Se não houver fala compreensível, responda exatamente [INAUDIVEL].' },
+    ];
+    let lastError: unknown;
+    for (const modelName of [this.geminiModel, this.geminiModelFallback]) {
+      try {
+        const model = this.genai.getGenerativeModel({ model: modelName }, { timeout: GEMINI_TIMEOUT_MS });
+        const result = await callWithRetry(() => model.generateContent(parts), this.logger);
+        const text = result.response.text().trim();
+        if (!text) throw new Error('Resposta vazia do Gemini');
+        const usage = result.response.usageMetadata;
+        if (usage) void this.recordUsage(usage.promptTokenCount ?? 0, usage.candidatesTokenCount ?? 0);
+        return text.includes('[INAUDIVEL]') ? '' : text;
+      } catch (err) {
+        lastError = err;
+        this.logger.warn(`⚠️ [Transcrição] ${modelName} falhou: ${err.message}`);
+      }
+    }
+    throw lastError;
+  }
+
   /** Roteador: identifica o fluxo de um lead que ainda não tem fluxo ativo. */
   async routeFlow(lead: Lead, incomingText: string, customPrompt?: string): Promise<RouterResult> {
     // Atalho determinístico: número do menu

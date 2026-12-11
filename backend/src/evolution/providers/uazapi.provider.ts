@@ -144,19 +144,19 @@ export class UazapiProvider implements IWhatsAppProvider {
     }
   }
 
-  async transcribeAudio(messageId: string, token?: string): Promise<string> {
+  async downloadAudio(messageId: string, token?: string): Promise<{ buffer: Buffer; mimeType: string }> {
     const useToken = await this.resolveToken(token);
-    const openaiKey = this.config.get('OPENAI_API_KEY') ?? '';
-    this.logger.log(`[TRANSCRIBE] messageId=${messageId}, openai_key_set=${!!openaiKey}, key_prefix=${openaiKey.substring(0, 8)}`);
     const response = await firstValueFrom(
       this.http.post(
         `${this.baseUrl}/message/download`,
-        { id: messageId, transcribe: true, generate_mp3: false, return_link: false, openai_apikey: openaiKey },
-        { headers: { token: useToken } },
+        { id: messageId, return_link: true, generate_mp3: false },
+        { headers: { token: useToken }, timeout: 20_000 },
       ),
     );
-    this.logger.log(`[TRANSCRIBE] resposta uazapi: ${JSON.stringify(response.data).substring(0, 200)}`);
-    return (response.data as any).transcription ?? '';
+    const { fileURL, mimetype } = response.data as any;
+    if (!fileURL) throw new Error('uazapi não devolveu o arquivo de áudio');
+    const file = await firstValueFrom(this.http.get(fileURL, { responseType: 'arraybuffer', timeout: 20_000 }));
+    return { buffer: Buffer.from(file.data as ArrayBuffer), mimeType: mimetype || 'audio/ogg' };
   }
 
   async connectInstance(phone?: string, token?: string): Promise<any> {

@@ -19,8 +19,8 @@ export class EvolutionService {
     return this.provider.sendTypingIndicator(phone, durationMs);
   }
 
-  transcribeAudio(mediaId: string): Promise<string> {
-    return this.provider.transcribeAudio(mediaId);
+  downloadAudio(mediaId: string): Promise<{ buffer: Buffer; mimeType: string }> {
+    return this.provider.downloadAudio(mediaId);
   }
 
   sendButtonMessage(phone: string, text: string, choices: string[], footerText?: string): Promise<string | null> {

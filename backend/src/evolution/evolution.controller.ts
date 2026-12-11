@@ -30,7 +30,6 @@ export class EvolutionController implements OnModuleInit {
   private readonly logger = new Logger(EvolutionController.name);
   private readonly processedIds = new Set<string>();
   // Rastreia se a última mensagem recebida de um phone foi áudio (para responder em áudio)
-  private readonly lastMessageWasAudio = new Map<string, boolean>();
 
   constructor(
     private readonly evolutionService: EvolutionService,
@@ -232,8 +231,6 @@ export class EvolutionController implements OnModuleInit {
     this.processedIds.add(messageId);
     setTimeout(() => this.processedIds.delete(messageId), 5 * 60 * 1000);
 
-    this.lastMessageWasAudio.set(phone, isAudio);
-
     if (isAudio) {
       this.transcribeAndEnqueue(phone, message, messageId).catch((err) =>
         this.logger.error(`Erro ao transcrever áudio de ${phone}: ${err.message}`),
@@ -288,16 +285,52 @@ export class EvolutionController implements OnModuleInit {
   }
 
   private async transcribeAndEnqueue(phone: string, message: any, messageId: string) {
-    this.logger.log(`Transcrevendo áudio de ${phone}...`);
-    const transcribedText = await this.evolutionService.transcribeAudio(message.messageid);
-    this.logger.log(`Áudio transcrito de ${phone}: "${transcribedText}"`);
+    const text = await this.transcribeIncoming(phone, message.messageid, messageId);
+    if (!text) return;
 
-    this.messageQueue.enqueue(phone, transcribedText, (combinedText) => {
+    this.messageQueue.enqueue(phone, text, (combinedText) => {
       this.processMessage(phone, combinedText, messageId).catch((err) => {
         this.logger.error(`Erro ao processar áudio transcrito de ${phone}: ${err.message}`);
         this.sendFallback(phone);
       });
     });
+  }
+
+  /** Baixa e transcreve o áudio. Se não der, pede pro lead escrever e avisa o responsável. */
+  private async transcribeIncoming(phone: string, mediaId: string, messageId: string): Promise<string> {
+    this.logger.log(`Transcrevendo áudio de ${phone}...`);
+    let reason = 'sem fala compreensível';
+    try {
+      const { buffer, mimeType } = await this.evolutionService.downloadAudio(mediaId);
+      const text = await this.aiService.transcribeAudio(buffer, mimeType);
+      if (text) {
+        this.logger.log(`Áudio transcrito de ${phone}: "${text}"`);
+        return text;
+      }
+    } catch (err) {
+      reason = err.message;
+    }
+    this.logger.error(`Áudio de ${phone} não transcrito: ${reason}`);
+    this.alertTech('Áudio não transcrito', `Contato: ${phone}\nMotivo: ${String(reason).substring(0, 200)}`);
+    await this.askToType(phone, messageId).catch((err) =>
+      this.logger.error(`Falha ao pedir texto para ${phone}: ${err.message}`),
+    );
+    return '';
+  }
+
+  /** Registra o áudio na conversa e, só se a IA pode responder esse lead, pede por texto. */
+  private async askToType(phone: string, messageId: string) {
+    if (await this.caregiversService.findActiveByPhone(phone)) return;
+    const { lead, conversation } = await this.leadsService.findOrCreate(phone);
+    await this.leadsService.saveMessage(conversation.id, 'inbound', phone, '[áudio não transcrito]', messageId);
+    await this.leadsService.update(lead.id, { lastMessageAt: new Date() });
+
+    if (lead.stage !== 'aguardando_pagamento' && (await this.leadsService.getAiEnabled(lead.id))) {
+      const reply = 'Não consegui ouvir seu áudio 😕 Pode escrever sua mensagem, por favor?';
+      await this.evolutionService.sendTextMessage(phone, reply);
+      await this.leadsService.saveMessage(conversation.id, 'outbound', 'ai', reply);
+    }
+    this.leadsGateway.emitLeadUpdated(await this.leadsService.findOne(lead.id));
   }
 
   /** Seleciona o prompt customizado do fluxo (ou undefined para usar o default do código). */
@@ -829,8 +862,6 @@ export class EvolutionController implements OnModuleInit {
       return;
     }
 
-    this.lastMessageWasAudio.delete(phone);
-
     const blocks = (aiResponse.reply ?? '').split('[NEXT]').map((b: string) => b.trim()).filter(Boolean);
     if (blocks.length > 1) {
       for (let i = 0; i < blocks.length; i++) {
@@ -905,7 +936,6 @@ export class EvolutionController implements OnModuleInit {
       setTimeout(() => this.processedIds.delete(messageId), 5 * 60 * 1000);
 
       const isAudio = message.type === 'audio';
-      this.lastMessageWasAudio.set(phone, isAudio);
 
       if (isAudio) {
         const mediaId: string = message.audio?.id;
@@ -931,11 +961,10 @@ export class EvolutionController implements OnModuleInit {
   }
 
   private async transcribeAndEnqueueMeta(phone: string, mediaId: string, messageId: string) {
-    this.logger.log(`Transcrevendo áudio Meta de ${phone}...`);
-    const transcribedText = await this.evolutionService.transcribeAudio(mediaId);
-    this.logger.log(`Áudio Meta transcrito de ${phone}: "${transcribedText}"`);
+    const text = await this.transcribeIncoming(phone, mediaId, messageId);
+    if (!text) return;
 
-    this.messageQueue.enqueue(phone, transcribedText, (combinedText) => {
+    this.messageQueue.enqueue(phone, text, (combinedText) => {
       this.processMessage(phone, combinedText, messageId).catch((err) =>
         this.logger.error(`Erro ao processar áudio Meta de ${phone}: ${err.message}`),
       );
